@@ -152,12 +152,16 @@ class HttpAulaaApi(
         projectId: String,
         amount: Long,
         orderId: String?,
+        expiredAt: String?,
     ): PaymentLink {
         val bodyJson = buildJsonObject {
             put("project_id", projectId)
             put("amount", amount)
             if (!orderId.isNullOrBlank()) {
                 put("order_id", orderId.trim())
+            }
+            if (!expiredAt.isNullOrBlank()) {
+                put("expired_at", expiredAt)
             }
             // payment_method intentionally omitted so the customer chooses on checkout page
         }.toString()
@@ -202,6 +206,18 @@ class HttpAulaaApi(
         return response.asArray()
             .mapNotNull { (it as? JsonObject)?.toProduct(payBaseUrl) }
             .filter { it.isActive }
+    }
+
+    override suspend fun unpairSelf() {
+        try {
+            request(
+                method = "DELETE",
+                path = "/v1/keyboard/device",
+                authenticated = true,
+            )
+        } catch (e: AulaaApiException) {
+            if (!e.isUnauthorized) throw e
+        }
     }
 
     private suspend fun request(
@@ -288,7 +304,11 @@ class HttpAulaaApi(
             }
         }
         return when (status) {
-            400 -> serverMessage ?: "Permintaan tidak valid (400)."
+            400 -> when {
+                serverMessage?.startsWith("expired_at") == true ->
+                    "Batas waktu pembayaran harus 3 menit sampai 48 jam dari sekarang (400)."
+                else -> serverMessage ?: "Permintaan tidak valid (400)."
+            }
             401 -> "Token perangkat dicabut atau tidak sah (401). Silakan hubungkan ulang perangkat."
             403 -> serverMessage ?: "Akses ditolak untuk cakupan token ini (403)."
             429 -> "Terlalu banyak permintaan. Silakan tunggu sebentar (429)."

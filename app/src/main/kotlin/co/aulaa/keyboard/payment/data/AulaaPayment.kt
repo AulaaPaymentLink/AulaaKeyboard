@@ -112,17 +112,35 @@ class AulaaApiException(
  * Every authenticated call carries `Authorization: Bearer <device_token>` obtained
  * via [claimPairing] (`POST /v1/keyboard/pairing/claim`). The token is scoped
  * server-side to four capabilities:
- *   - [createTransactionLink] -> `POST /v1/transactions` `{project_id, amount, order_id?}` (`transactions:create`)
+ *   - [createTransactionLink] -> `POST /v1/transactions` `{project_id, amount, order_id?, expired_at?}` (`transactions:create`)
  *   - [transactionStatus]     -> `GET  /v1/transactions/{id}` (`transactions:read`)
  *   - [listProjects]          -> `GET  /v1/projects` (`projects:read`)
  *   - [listProducts]          -> `GET  /v1/products?project_id=...` (`products:read`)
+ *   - [unpairSelf]            -> `DELETE /v1/keyboard/device` (any valid token, revokes only itself)
  */
 interface AulaaApi {
     suspend fun claimPairing(code: String, deviceName: String): PairingSession
     suspend fun listProjects(): List<Project>
-    suspend fun createTransactionLink(projectId: String, amount: Long, orderId: String?): PaymentLink
+    /**
+     * [expiredAt] is an RFC 3339 instant between 3 minutes and 48 hours from now on the
+     * server's clock, or null for the server default of 60 minutes.
+     */
+    suspend fun createTransactionLink(
+        projectId: String,
+        amount: Long,
+        orderId: String?,
+        expiredAt: String? = null,
+    ): PaymentLink
     suspend fun listProducts(projectId: String? = null, query: String? = null): List<Product>
     suspend fun transactionStatus(id: String): PaymentLink
+
+    /**
+     * Revokes this device's token on the server so the merchant dashboard stops
+     * listing it as connected. Completes normally when the server confirms (204)
+     * and also when it answers 401, because an unknown or already-revoked token
+     * means the device is already disconnected.
+     */
+    suspend fun unpairSelf()
 }
 
 /**
@@ -212,13 +230,19 @@ class StubAulaaApi : AulaaApi {
         )
     }
 
-    override suspend fun createTransactionLink(projectId: String, amount: Long, orderId: String?): PaymentLink {
+    override suspend fun createTransactionLink(
+        projectId: String,
+        amount: Long,
+        orderId: String?,
+        expiredAt: String?,
+    ): PaymentLink {
         delay(450)
         return PaymentLink(
             id = "8f3ac1",
             amount = amount,
             status = "pending",
             orderId = orderId,
+            expiresAt = expiredAt,
         )
     }
 
@@ -238,6 +262,10 @@ class StubAulaaApi : AulaaApi {
     override suspend fun transactionStatus(id: String): PaymentLink {
         delay(150)
         return PaymentLink(id = id, amount = 150_000, status = "pending")
+    }
+
+    override suspend fun unpairSelf() {
+        delay(200)
     }
 }
 

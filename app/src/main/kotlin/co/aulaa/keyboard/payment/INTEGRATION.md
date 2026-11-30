@@ -21,10 +21,14 @@ This package (`co.aulaa.keyboard.payment`) contains the Aulaa payment feature an
 | `AulaaApi` method | HTTP endpoint | Scope / Auth |
 |-------------------|---------------|--------------|
 | `claimPairing(code, deviceName)` | `POST /v1/keyboard/pairing/claim` `{code, device_name}` | Public (returns `aulakb_<64_hex>` + merchant/device/projects/`pay_base_url`) |
-| `createTransactionLink(projectId, amount, orderId)` | `POST /v1/transactions` `{project_id, amount, order_id?}` | `Bearer <device_token>` (`transactions:create`) |
+| `createTransactionLink(projectId, amount, orderId, expiredAt)` | `POST /v1/transactions` `{project_id, amount, order_id?, expired_at?}` | `Bearer <device_token>` (`transactions:create`) |
 | `transactionStatus(id)` | `GET /v1/transactions/{id}` | `Bearer <device_token>` (`transactions:read`) |
 | `listProjects()` | `GET /v1/projects` | `Bearer <device_token>` (`projects:read`) |
 | `listProducts(projectId, query)` | `GET /v1/products?project_id=...` | `Bearer <device_token>` (`products:read`) |
+| `unpairSelf()` | `DELETE /v1/keyboard/device` | `Bearer <device_token>`; revokes only the calling device. `204` = revoked, `401` = already revoked (both treated as success) |
+
+- `expired_at` (custom expiration) is an RFC 3339 instant, 3 minutes to 48 hours ahead on the server clock. The panel offers the dashboard's presets (1/3/6/12/24/48 jam) plus a custom duration stepper (5 menit–48 jam); "1 Jam" omits the field so the server default (60 minutes) applies.
+- "Putuskan Perangkat" calls `unpairSelf()` first and wipes the local session only after the server confirms or permanently refuses; on network/5xx errors the session is kept so the user can retry. The pairing screen also calls `listProjects()` once per session and clears the local session on `401`, so a device revoked from the dashboard stops showing as connected.
 
 - Shareable links use `pay_base_url` from the pairing claim response (default `https://payment.aulaa.co`):
   - Transaction invoice link: `{pay_base_url}/pay/{invoice.id}`

@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Check
@@ -48,6 +49,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +107,12 @@ import org.k3lp.lib.text.K3Descriptor
 import org.k3lp.lib.text.K3String
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 private enum class Tab(val label: String) {
     Transaksi("Transaksi"),
@@ -116,6 +127,80 @@ private enum class ActiveTextField {
 }
 
 private val quickNominals = listOf(50_000L, 100_000L, 150_000L, 200_000L, 500_000L)
+
+/** Same presets as the tenant-dashboard "Batas Akhir Pembayaran" picker. */
+private enum class ExpiryPreset(val label: String, val minutes: Int?) {
+    Hour1("1 Jam", 60),
+    Hour3("3 Jam", 180),
+    Hour6("6 Jam", 360),
+    Hour12("12 Jam", 720),
+    Hour24("24 Jam", 1440),
+    Hour48("48 Jam", 2880),
+    Custom("Kustom", null),
+}
+
+private const val DEFAULT_EXPIRY_MINUTES = 60
+private const val MIN_CUSTOM_EXPIRY_MINUTES = 5
+private const val MAX_EXPIRY_MINUTES = 48 * 60
+private const val DEFAULT_CUSTOM_EXPIRY_MINUTES = 120
+
+private val idLocale: Locale = Locale.forLanguageTag("id-ID")
+private val clockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH.mm", idLocale)
+private val linkDeadlineFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM HH.mm", idLocale)
+
+private fun expiryMinutesFor(preset: ExpiryPreset, customMinutes: Int): Int =
+    preset.minutes ?: customMinutes
+
+/**
+ * `expired_at` for `POST /v1/transactions`, or null to keep the server default of
+ * 60 minutes (as the dashboard does). The server enforces 3 min–48 h against its own
+ * clock with no tolerance, so the 48 h choice is sent a minute short; otherwise a
+ * phone clock running a few seconds fast turns it into a 400.
+ */
+private fun expiredAtIsoFor(minutes: Int, nowMillis: Long): String? {
+    if (minutes == DEFAULT_EXPIRY_MINUTES) return null
+    val safeMinutes = minutes.coerceIn(MIN_CUSTOM_EXPIRY_MINUTES, MAX_EXPIRY_MINUTES - 1)
+    return Instant.ofEpochMilli(nowMillis)
+        .plus(safeMinutes.toLong(), ChronoUnit.MINUTES)
+        .truncatedTo(ChronoUnit.SECONDS)
+        .toString()
+}
+
+private fun formatExpiryDuration(minutes: Int, short: Boolean = false): String {
+    val hours = minutes / 60
+    val mins = minutes % 60
+    val minuteUnit = if (short) "mnt" else "menit"
+    return when {
+        hours == 0 -> "$mins $minuteUnit"
+        mins == 0 -> "$hours jam"
+        else -> "$hours jam $mins $minuteUnit"
+    }
+}
+
+private fun formatExpiryDeadline(minutes: Int, nowMillis: Long): String {
+    val zone = ZoneId.systemDefault()
+    val now = Instant.ofEpochMilli(nowMillis)
+    val deadline = now.plus(minutes.toLong(), ChronoUnit.MINUTES).atZone(zone)
+    val today = now.atZone(zone).toLocalDate()
+    val day = when (deadline.toLocalDate()) {
+        today -> "hari ini"
+        today.plusDays(1) -> "besok"
+        else -> "lusa"
+    }
+    return "$day ${deadline.format(clockFormatter)}"
+}
+
+/** 5-minute steps under an hour, 15-minute steps under 6 hours, hourly beyond. */
+private fun stepExpiryMinutes(current: Int, up: Boolean): Int {
+    val probe = if (up) current else current - 1
+    val step = when {
+        probe < 60 -> 5
+        probe < 6 * 60 -> 15
+        else -> 60
+    }
+    val next = if (up) current + step else current - step
+    return next.coerceIn(MIN_CUSTOM_EXPIRY_MINUTES, MAX_EXPIRY_MINUTES)
+}
 
 private val LiveDotColor = Color(0xFF2196F3)
 private val SandboxDotColor = Color(0xFFEF4444)
@@ -236,6 +321,8 @@ fun PaymentPanel(
     var selectedProject by remember(session) { mutableStateOf(session?.projects?.firstOrNull()) }
     var amount by remember { mutableLongStateOf(150_000L) }
     var orderId by remember { mutableStateOf("") }
+    var expiryPreset by remember { mutableStateOf(ExpiryPreset.Hour1) }
+    var customExpiryMinutes by remember { mutableIntStateOf(DEFAULT_CUSTOM_EXPIRY_MINUTES) }
     var creating by remember { mutableStateOf(false) }
     var createdLink by remember { mutableStateOf<PaymentLink?>(null) }
 
@@ -418,9 +505,13 @@ fun PaymentPanel(
         projectDropdownOpen = false
         creating = true
         errorMessage = null
+        val expiredAt = expiredAtIsoFor(
+            minutes = expiryMinutesFor(expiryPreset, customExpiryMinutes),
+            nowMillis = System.currentTimeMillis(),
+        )
         scope.launch {
             runCatching {
-                api.createTransactionLink(prj.id, amount, orderId.trim().ifBlank { null })
+                api.createTransactionLink(prj.id, amount, orderId.trim().ifBlank { null }, expiredAt)
             }.onSuccess { link ->
                 creating = false
                 createdLink = link
@@ -559,6 +650,10 @@ fun PaymentPanel(
                                         activeTextField = if (activeTextField == ActiveTextField.OrderId) null else ActiveTextField.OrderId
                                     },
                                     onClearOrderId = { orderId = "" },
+                                    expiryPreset = expiryPreset,
+                                    customExpiryMinutes = customExpiryMinutes,
+                                    onExpiryPreset = { expiryPreset = it },
+                                    onCustomExpiryMinutes = { customExpiryMinutes = it },
                                     creating = creating,
                                     onCreate = { triggerCreateLink() },
                                     screen = screen,
@@ -599,6 +694,10 @@ fun PaymentPanel(
                                             activeTextField = if (activeTextField == ActiveTextField.OrderId) null else ActiveTextField.OrderId
                                         },
                                         onClearOrderId = { orderId = "" },
+                                        expiryPreset = expiryPreset,
+                                        customExpiryMinutes = customExpiryMinutes,
+                                        onExpiryPreset = { expiryPreset = it },
+                                        onCustomExpiryMinutes = { customExpiryMinutes = it },
                                         creating = creating,
                                         onCreate = { triggerCreateLink() },
                                     )
@@ -986,6 +1085,176 @@ private fun SleekAmountNumpad(
 }
 
 /* ----------------------------------------------------------------------- */
+/* Batas Bayar (Custom Expiration)                                         */
+/* ----------------------------------------------------------------------- */
+
+@Composable
+private fun ExpiryTrigger(
+    preset: ExpiryPreset,
+    customMinutes: Int,
+    expanded: Boolean,
+    t: KeyboardPanelTokens,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = if (preset == ExpiryPreset.Custom) {
+        formatExpiryDuration(customMinutes, short = true)
+    } else {
+        preset.label
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(40.dp)
+            .shadow(if (expanded) 0.dp else 1.5.dp, t.keyShape)
+            .clip(t.keyShape)
+            .background(if (expanded) t.keyAltBg else t.keyBg, t.keyShape)
+            .clickable { onClick() }
+            .padding(start = 9.dp, end = 4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Default.Schedule,
+            contentDescription = "Batas bayar",
+            tint = if (expanded) t.brandLight else t.mutedFg,
+            modifier = Modifier.size(15.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            color = t.fg,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
+            contentDescription = null,
+            tint = t.mutedFg,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun ExpiryOptions(
+    preset: ExpiryPreset,
+    customMinutes: Int,
+    t: KeyboardPanelTokens,
+    onSelectPreset: (ExpiryPreset) -> Unit,
+    onCustomMinutes: (Int) -> Unit,
+) {
+    val minutes = expiryMinutesFor(preset, customMinutes)
+    val nowMillis = System.currentTimeMillis()
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ExpiryPreset.entries.forEach { option ->
+                val on = option == preset
+                Box(
+                    modifier = Modifier
+                        .shadow(if (on) 0.dp else 1.dp, t.keyShape)
+                        .clip(t.keyShape)
+                        .background(if (on) t.keyAltBg else t.keyBg, t.keyShape)
+                        .clickable { onSelectPreset(option) }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = option.label,
+                        color = if (on) t.brandLight else t.fg,
+                        fontSize = 12.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+
+        if (preset == ExpiryPreset.Custom) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ExpiryStepKey(
+                    icon = Icons.Default.Remove,
+                    description = "Kurangi batas bayar",
+                    enabled = customMinutes > MIN_CUSTOM_EXPIRY_MINUTES,
+                    t = t,
+                    onClick = { onCustomMinutes(stepExpiryMinutes(customMinutes, up = false)) },
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(t.keyShape)
+                        .background(t.containerBg, t.keyShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = formatExpiryDuration(customMinutes),
+                        color = t.fg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                ExpiryStepKey(
+                    icon = Icons.Default.Add,
+                    description = "Tambah batas bayar",
+                    enabled = customMinutes < MAX_EXPIRY_MINUTES,
+                    t = t,
+                    onClick = { onCustomMinutes(stepExpiryMinutes(customMinutes, up = true)) },
+                )
+            }
+        }
+
+        Text(
+            text = buildString {
+                append("Berlaku s/d ")
+                append(formatExpiryDeadline(minutes, nowMillis))
+                if (preset == ExpiryPreset.Custom) append("  ·  5 menit–48 jam")
+            },
+            color = t.mutedFg,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ExpiryStepKey(
+    icon: ImageVector,
+    description: String,
+    enabled: Boolean,
+    t: KeyboardPanelTokens,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(width = 44.dp, height = 34.dp)
+            .shadow(if (enabled) 1.5.dp else 0.dp, t.keyShape)
+            .clip(t.keyShape)
+            .background(if (enabled) t.keyBg else t.keyAltBg, t.keyShape)
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (enabled) t.fg else t.mutedFg,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+/* ----------------------------------------------------------------------- */
 /* Version 1: Compact Phone / Cover Screen Layout                          */
 /* ----------------------------------------------------------------------- */
 
@@ -1001,11 +1270,16 @@ private fun TransaksiCompactLayout(
     isEditingOrderId: Boolean,
     onToggleOrderIdEdit: () -> Unit,
     onClearOrderId: () -> Unit,
+    expiryPreset: ExpiryPreset,
+    customExpiryMinutes: Int,
+    onExpiryPreset: (ExpiryPreset) -> Unit,
+    onCustomExpiryMinutes: (Int) -> Unit,
     creating: Boolean,
     onCreate: () -> Unit,
 ) {
     var isPresetSelected by remember { mutableStateOf(true) }
     var showNumpad by remember { mutableStateOf(false) }
+    var showExpiry by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1037,7 +1311,10 @@ private fun TransaksiCompactLayout(
                 amount = amount,
                 t = t,
                 showNumpad = showNumpad,
-                onToggleNumpad = { showNumpad = !showNumpad },
+                onToggleNumpad = {
+                    showNumpad = !showNumpad
+                    if (showNumpad) showExpiry = false
+                },
                 onReset = {
                     isPresetSelected = false
                     onAmount(0L)
@@ -1066,12 +1343,38 @@ private fun TransaksiCompactLayout(
                 },
             )
 
-            PrimaryButton(
-                text = if (creating) "Membuat…" else "Buat Link Pembayaran",
-                enabled = !creating && selectedProject != null && amount > 0L,
-                t = t,
-                onClick = onCreate,
-            )
+            if (showExpiry) {
+                ExpiryOptions(
+                    preset = expiryPreset,
+                    customMinutes = customExpiryMinutes,
+                    t = t,
+                    onSelectPreset = onExpiryPreset,
+                    onCustomMinutes = onCustomExpiryMinutes,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ExpiryTrigger(
+                    preset = expiryPreset,
+                    customMinutes = customExpiryMinutes,
+                    expanded = showExpiry,
+                    t = t,
+                    onClick = {
+                        showExpiry = !showExpiry
+                        if (showExpiry) showNumpad = false
+                    },
+                )
+                PrimaryButton(
+                    text = if (creating) "Membuat…" else "Buat Link Pembayaran",
+                    enabled = !creating && selectedProject != null && amount > 0L,
+                    t = t,
+                    onClick = onCreate,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -1092,6 +1395,10 @@ private fun TransaksiWideFoldableLayout(
     isEditingOrderId: Boolean,
     onToggleOrderIdEdit: () -> Unit,
     onClearOrderId: () -> Unit,
+    expiryPreset: ExpiryPreset,
+    customExpiryMinutes: Int,
+    onExpiryPreset: (ExpiryPreset) -> Unit,
+    onCustomExpiryMinutes: (Int) -> Unit,
     creating: Boolean,
     onCreate: () -> Unit,
     screen: Screen,
@@ -1100,6 +1407,7 @@ private fun TransaksiWideFoldableLayout(
     onAgain: () -> Unit,
 ) {
     var isPresetSelected by remember { mutableStateOf(true) }
+    var showExpiry by remember { mutableStateOf(false) }
 
     if (isEditingOrderId) {
         Row(
@@ -1174,12 +1482,35 @@ private fun TransaksiWideFoldableLayout(
                 },
             )
 
-            PrimaryButton(
-                text = if (creating) "Membuat…" else "Buat Link Pembayaran",
-                enabled = !creating && selectedProject != null && amount > 0L,
-                t = t,
-                onClick = onCreate,
-            )
+            if (showExpiry) {
+                ExpiryOptions(
+                    preset = expiryPreset,
+                    customMinutes = customExpiryMinutes,
+                    t = t,
+                    onSelectPreset = onExpiryPreset,
+                    onCustomMinutes = onCustomExpiryMinutes,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ExpiryTrigger(
+                    preset = expiryPreset,
+                    customMinutes = customExpiryMinutes,
+                    expanded = showExpiry,
+                    t = t,
+                    onClick = { showExpiry = !showExpiry },
+                )
+                PrimaryButton(
+                    text = if (creating) "Membuat…" else "Buat Link Pembayaran",
+                    enabled = !creating && selectedProject != null && amount > 0L,
+                    t = t,
+                    onClick = onCreate,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         Box(modifier = Modifier.weight(0.92f)) {
@@ -1307,6 +1638,10 @@ private fun LinkReady(
 
 private fun formatTimestampShort(raw: String): String {
     val clean = raw.trim()
+    val parsed = runCatching { OffsetDateTime.parse(clean) }.getOrNull()
+    if (parsed != null) {
+        return parsed.atZoneSameInstant(ZoneId.systemDefault()).format(linkDeadlineFormatter)
+    }
     if (clean.length >= 16 && clean[4] == '-' && clean[7] == '-' && (clean[10] == 'T' || clean[10] == ' ')) {
         return "${clean.substring(0, 10)} ${clean.substring(11, 16)}"
     }

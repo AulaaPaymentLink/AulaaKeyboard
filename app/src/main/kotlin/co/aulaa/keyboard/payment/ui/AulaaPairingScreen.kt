@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import co.aulaa.keyboard.payment.data.AulaaApi
+import co.aulaa.keyboard.payment.data.AulaaApiException
 import co.aulaa.keyboard.payment.data.AulaaAttestation
 import co.aulaa.keyboard.payment.data.PairingStore
 import dev.patrickgold.florisboard.app.components.SegmentedListColumn
@@ -122,6 +123,7 @@ fun AulaaPairingContent(
     var showManualCodeDialog by remember { mutableStateOf(false) }
     var showDeviceNameDialog by remember { mutableStateOf(false) }
     var showUnpairConfirmDialog by remember { mutableStateOf(false) }
+    var unpairing by remember { mutableStateOf(false) }
 
     fun submitClaim(rawCode: String) {
         val cleanCode = extractCodeFromInput(rawCode)
@@ -159,6 +161,33 @@ fun AulaaPairingContent(
         }
     }
 
+    // The local token is wiped only once the server has revoked it (or answered
+    // with a permanent refusal): wiping it on a transient failure would leave a
+    // still-valid token on the server that this device can no longer revoke.
+    fun submitUnpair() {
+        unpairing = true
+        scope.launch {
+            val err = runCatching { api.unpairSelf() }.exceptionOrNull()
+            unpairing = false
+            val transient = err != null && (
+                err !is AulaaApiException ||
+                    err.statusCode == 0 || err.statusCode == 429 || err.statusCode >= 500
+                )
+            val message = when {
+                err == null -> {
+                    pairingStore.clear()
+                    "Perangkat telah diputuskan dari akun merchant."
+                }
+                transient -> "Server Aulaa tidak bisa dihubungi, perangkat belum diputuskan. Periksa koneksi lalu coba lagi."
+                else -> {
+                    pairingStore.clear()
+                    "Perangkat dihapus dari HP ini, tapi server menolak pencabutan. Cabut juga dari Dashboard Web Aulaa (Pengaturan Akun) agar aksesnya benar-benar tertutup."
+                }
+            }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -187,6 +216,23 @@ fun AulaaPairingContent(
         if (codeFromQr.isNotBlank()) {
             codeInput = normalizePairingCodeDigits(codeFromQr)
             submitClaim(codeFromQr)
+        }
+    }
+
+    // A device revoked from the web dashboard keeps its local session until some
+    // call is rejected; check once per session so this screen never shows
+    // "Terhubung" for a token the server no longer accepts.
+    LaunchedEffect(session?.deviceToken) {
+        if (pairingStore.session() == null) return@LaunchedEffect
+        runCatching { api.listProjects() }.onFailure { err ->
+            if (err is AulaaApiException && err.isUnauthorized) {
+                pairingStore.clear()
+                Toast.makeText(
+                    context,
+                    "Perangkat ini sudah diputuskan dari Dashboard Web Aulaa. Hubungkan ulang untuk memakai keyboard.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
@@ -307,10 +353,12 @@ fun AulaaPairingContent(
                 Preference(
                     shapes = ListItemDefaults.segmentedShapes(projects.size + 1, totalItems),
                     icon = Icons.Default.LinkOff,
-                    title = "Putuskan Perangkat",
+                    title = if (unpairing) "Memutuskan…" else "Putuskan Perangkat",
                     summary = "Hapus akses perangkat ini dari akun merchant",
                     onClick = {
-                        showUnpairConfirmDialog = true
+                        if (!unpairing) {
+                            showUnpairConfirmDialog = true
+                        }
                     },
                 )
             }
@@ -429,12 +477,7 @@ fun AulaaPairingContent(
             confirmLabel = "Putuskan",
             onConfirm = {
                 showUnpairConfirmDialog = false
-                pairingStore.clear()
-                Toast.makeText(
-                    context,
-                    "Perangkat telah diputuskan dari akun merchant.",
-                    Toast.LENGTH_SHORT,
-                ).show()
+                submitUnpair()
             },
             dismissLabel = "Batal",
             onDismiss = { showUnpairConfirmDialog = false },
