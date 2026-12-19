@@ -43,6 +43,9 @@ import java.net.URLEncoder
  */
 class HttpAulaaApi(
     private val pairingStore: PairingStore,
+    // Fixed at build time on purpose: requests carry the device token, so the
+    // address must never come from a link, a QR code, or stored settings.
+    private val apiBaseUrl: String = DEFAULT_API_BASE_URL,
 ) : AulaaApi {
 
     private val json = Json {
@@ -128,7 +131,6 @@ class HttpAulaaApi(
             merchant = merchant,
             projects = projects,
             payBaseUrl = payBaseUrl,
-            apiBaseUrl = pairingStore.apiBaseUrl(),
         )
         pairingStore.saveSession(session)
         return session
@@ -227,8 +229,7 @@ class HttpAulaaApi(
         authenticated: Boolean = true,
         isPairingClaim: Boolean = false,
     ): JsonElement = withContext(Dispatchers.IO) {
-        val baseUrl = pairingStore.apiBaseUrl().trimEnd('/')
-        val url = URL("$baseUrl$path")
+        val url = URL("${apiBaseUrl.trimEnd('/')}$path")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 12_000

@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,6 +125,12 @@ fun AulaaPairingContent(
     var showDeviceNameDialog by remember { mutableStateOf(false) }
     var showUnpairConfirmDialog by remember { mutableStateOf(false) }
     var unpairing by remember { mutableStateOf(false) }
+    // Code carried by a deep link `aulaa-keyboard://pair?code=ABCDEFGH`, waiting for the
+    // user to confirm it. Anyone can send such a link, and claiming a stranger's code
+    // would route this merchant's payments to that stranger, so it is never automatic.
+    var linkCode by rememberSaveable(initialPairingCode) {
+        mutableStateOf(normalizePairingCodeDigits(extractCodeFromInput(initialPairingCode.orEmpty())))
+    }
 
     fun submitClaim(rawCode: String) {
         val cleanCode = extractCodeFromInput(rawCode)
@@ -207,15 +214,6 @@ fun AulaaPairingContent(
             showQrScanner = true
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    // Auto-claim when opened via QR deep link `aulaa-keyboard://pair?code=ABCDEFGH`
-    LaunchedEffect(initialPairingCode) {
-        val codeFromQr = extractCodeFromInput(initialPairingCode.orEmpty())
-        if (codeFromQr.isNotBlank()) {
-            codeInput = normalizePairingCodeDigits(codeFromQr)
-            submitClaim(codeFromQr)
         }
     }
 
@@ -467,6 +465,33 @@ fun AulaaPairingContent(
                 placeholder = { Text("mis. Samsung Galaxy Z Fold 7") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    if (linkCode.isNotBlank()) {
+        val shownCode = linkCode.chunked(4).joinToString("-")
+        val currentMerchant = session?.merchant?.name
+        JetPrefAlertDialog(
+            title = if (currentMerchant == null) "Hubungkan Akun?" else "Ganti Akun?",
+            confirmLabel = if (currentMerchant == null) "Hubungkan" else "Ganti Akun",
+            onConfirm = {
+                val code = linkCode
+                linkCode = ""
+                submitClaim(code)
+            },
+            dismissLabel = "Batal",
+            onDismiss = { linkCode = "" },
+        ) {
+            Text(
+                text = buildString {
+                    if (currentMerchant != null) {
+                        append("Keyboard ini sudah terhubung ke $currentMerchant. ")
+                    }
+                    append("Pembayaran dari link yang dibuat di HP ini akan masuk ke akun pemilik kode $shownCode.\n\n")
+                    append("Lanjutkan hanya jika kode itu sedang tampil di Dashboard Web Aulaa milik Anda.")
+                },
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
     }

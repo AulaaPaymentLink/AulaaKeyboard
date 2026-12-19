@@ -93,7 +93,6 @@ data class PairingSession(
     val merchant: PairedMerchantInfo,
     val projects: List<Project> = emptyList(),
     @SerialName("pay_base_url") val payBaseUrl: String = DEFAULT_PAY_BASE_URL,
-    val apiBaseUrl: String = DEFAULT_API_BASE_URL,
 )
 
 /** Structured exception thrown by [AulaaApi] implementations. */
@@ -153,13 +152,10 @@ interface AulaaApi {
  */
 interface PairingStore {
     val sessionFlow: StateFlow<PairingSession?>
-    val apiBaseUrlFlow: StateFlow<String>
 
     fun session(): PairingSession? = sessionFlow.value
     fun deviceToken(): String? = session()?.deviceToken
     fun payBaseUrl(): String = session()?.payBaseUrl?.ifBlank { DEFAULT_PAY_BASE_URL } ?: DEFAULT_PAY_BASE_URL
-    fun apiBaseUrl(): String = apiBaseUrlFlow.value
-    fun setApiBaseUrl(url: String)
     fun isPaired(): Boolean = !deviceToken().isNullOrBlank()
     fun saveSession(session: PairingSession)
     fun updateProjects(projects: List<Project>)
@@ -172,14 +168,8 @@ interface PairingStore {
  */
 class InMemoryPairingStore(
     initialSession: PairingSession? = null,
-    initialApiBaseUrl: String = DEFAULT_API_BASE_URL,
 ) : PairingStore {
     override val sessionFlow = MutableStateFlow(initialSession)
-    override val apiBaseUrlFlow = MutableStateFlow(initialApiBaseUrl)
-
-    override fun setApiBaseUrl(url: String) {
-        apiBaseUrlFlow.value = url.trim().trimEnd('/').ifBlank { DEFAULT_API_BASE_URL }
-    }
 
     override fun saveSession(session: PairingSession) {
         sessionFlow.value = session

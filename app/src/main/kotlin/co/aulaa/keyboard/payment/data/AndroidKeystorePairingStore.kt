@@ -50,26 +50,12 @@ class AndroidKeystorePairingStore(context: Context) : PairingStore {
         encodeDefaults = true
     }
 
-    private val _apiBaseUrlFlow = MutableStateFlow(loadApiBaseUrl())
-    override val apiBaseUrlFlow: StateFlow<String> = _apiBaseUrlFlow.asStateFlow()
-
     private val _sessionFlow = MutableStateFlow(loadEncryptedSession())
     override val sessionFlow: StateFlow<PairingSession?> = _sessionFlow.asStateFlow()
-
-    override fun setApiBaseUrl(url: String) {
-        val normalized = url.trim().trimEnd('/').ifBlank { DEFAULT_API_BASE_URL }
-        prefs.edit().putString(KEY_API_BASE_URL, normalized).apply()
-        _apiBaseUrlFlow.value = normalized
-        val current = _sessionFlow.value
-        if (current != null && current.apiBaseUrl != normalized) {
-            saveSession(current.copy(apiBaseUrl = normalized))
-        }
-    }
 
     override fun saveSession(session: PairingSession) {
         val normalized = session.copy(
             payBaseUrl = session.payBaseUrl.trim().trimEnd('/').ifBlank { DEFAULT_PAY_BASE_URL },
-            apiBaseUrl = session.apiBaseUrl.trim().trimEnd('/').ifBlank { apiBaseUrl() },
         )
         val rawJson = json.encodeToString(normalized)
         val encrypted = encrypt(rawJson)
@@ -90,7 +76,6 @@ class AndroidKeystorePairingStore(context: Context) : PairingStore {
             deviceToken = token,
             device = PairedDeviceInfo("local", "Android"),
             merchant = PairedMerchantInfo("local", "Merchant"),
-            apiBaseUrl = apiBaseUrl(),
         )
         saveSession(updated)
     }
@@ -98,16 +83,6 @@ class AndroidKeystorePairingStore(context: Context) : PairingStore {
     override fun clear() {
         prefs.edit().remove(KEY_ENCRYPTED_SESSION).apply()
         _sessionFlow.value = null
-    }
-
-    private fun loadApiBaseUrl(): String {
-        return runCatching {
-            prefs.getString(KEY_API_BASE_URL, DEFAULT_API_BASE_URL)
-                ?.trim()
-                ?.trimEnd('/')
-                ?.ifBlank { DEFAULT_API_BASE_URL }
-                ?: DEFAULT_API_BASE_URL
-        }.getOrDefault(DEFAULT_API_BASE_URL)
     }
 
     private fun loadEncryptedSession(): PairingSession? {
@@ -172,7 +147,6 @@ class AndroidKeystorePairingStore(context: Context) : PairingStore {
         private const val GCM_TAG_BITS = 128
         private const val PREFS_NAME = "aulaa_keyboard_pairing"
         private const val KEY_ENCRYPTED_SESSION = "encrypted_session_v1"
-        private const val KEY_API_BASE_URL = "api_base_url"
     }
 }
 
