@@ -77,8 +77,6 @@ configure<ApplicationExtension> {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "BUILD_COMMIT_HASH", "\"${getGitCommitHash().get()}\"")
-        buildConfigField("String", "FLADDONS_API_VERSION", "\"v~draft2\"")
-        buildConfigField("String", "FLADDONS_STORE_URL", "\"beta.addons.florisboard.org\"")
 
         sourceSets {
             maybeCreate("main").apply {
@@ -89,7 +87,7 @@ configure<ApplicationExtension> {
 
     bundle {
         language {
-            // We disable language split because FlorisBoard does not use
+            // We disable language split because Aulaa Keyboard does not use
             // runtime Google Play Service APIs and thus cannot dynamically
             // request to download the language resources for a specific locale.
             enableSplit = false

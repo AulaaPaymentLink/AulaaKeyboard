@@ -9,6 +9,8 @@ on:
 
 jobs:
   upload-to-crowdin:
+    # Upstream-only: needs FlorisBoard's Crowdin project.
+    if: github.repository == 'florisboard/florisboard'
     runs-on: ubuntu-latest
 
     steps:

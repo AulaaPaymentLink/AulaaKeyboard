@@ -348,7 +348,7 @@ fun ExtensionImportScreen(
                                     )
                                 },
                                 content = {
-                                    Text("Processing...")
+                                    Text(stringRes(R.string.ext__import__processing))
                                 },
                             )
                         }

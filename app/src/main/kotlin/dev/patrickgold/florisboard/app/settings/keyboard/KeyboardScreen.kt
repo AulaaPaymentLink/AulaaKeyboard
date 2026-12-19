@@ -218,13 +218,13 @@ fun KeyboardScreen() {
                 SwitchPreference(
                     prefs.keyboard.flickKeyHintEnabled,
                     shapes = ListItemDefaults.segmentedShapes(0, count),
-                    title = "Show flick hints",
-                    summary = "Displays the flick key as a hint",
+                    title = stringRes(R.string.pref__keyboard__flick_key_hint_enabled__label),
+                    summary = stringRes(R.string.pref__keyboard__flick_key_hint_enabled__summary),
                 )
                 ListPreference(
                     prefs.keyboard.flickKeyHintPlacement,
                     shapes = ListItemDefaults.segmentedShapes(1, count),
-                    title = "Flick hint placement",
+                    title = stringRes(R.string.pref__keyboard__flick_key_hint_placement__label),
                     entries = enumDisplayEntriesOf(FlickKeyHintPlacement::class),
                     enabledIf = { prefs.keyboard.flickKeyHintEnabled isEqualTo true },
                 )

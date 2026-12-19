@@ -6,6 +6,8 @@ on:
 
 jobs:
   validate:
+    # Upstream-only: needs FlorisBoard's Crowdin project.
+    if: github.repository == 'florisboard/florisboard'
     runs-on: ubuntu-latest
     permissions:
       contents: read

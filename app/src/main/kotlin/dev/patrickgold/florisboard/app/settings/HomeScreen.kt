@@ -47,7 +47,7 @@ fun HomeScreen() {
     val isFlorisBoardSelected by InputMethodUtils.observeIsFlorisboardSelected()
 
     FlorisScreenNg(
-        title = stringRes(R.string.settings__home__title),
+        title = stringRes(R.string.floris_app_name),
         navigationIconVisible = false,
         previewFieldVisible = true,
     ) { contentPadding ->

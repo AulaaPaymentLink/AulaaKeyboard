@@ -35,6 +35,13 @@ scoped device token is obtained at runtime via pairing (see
   follow `BuildConfig.APPLICATION_ID`).
 - Default app name → "Aulaa Keyboard" (`app/src/main/res/values/strings.xml`).
 - `rootProject.name` → `AulaaKeyboard`.
+- User-visible mentions of the upstream name replaced with "Aulaa Keyboard" in all
+  languages, bundled theme titles, crash reports, and issue templates. Internal
+  identifiers (namespace, extension ids, MIME types, deep links) are unchanged, and
+  upstream copyright notices stay in place (source headers, `NOTICE`, and the
+  project license screen).
+- Removed the links to the FlorisBoard add-ons store.
+- Completed the Indonesian translation.
 - Added the payment feature under `app/src/main/kotlin/co/aulaa/keyboard/payment/`
   (theme from the Aulaa tenant-dashboard tokens, panel UI, API/pairing contracts).
 

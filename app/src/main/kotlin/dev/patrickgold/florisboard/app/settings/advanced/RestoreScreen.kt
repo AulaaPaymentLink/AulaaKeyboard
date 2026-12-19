@@ -414,7 +414,7 @@ private fun SharedTransitionScope.IdleLayout(
         )
         Spacer(Modifier.size(16.dp))
         Text(
-            text = "Select a .zip backup to preview what will be restored.",
+            text = stringRes(R.string.backup_and_restore__restore__select_file_hint),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
